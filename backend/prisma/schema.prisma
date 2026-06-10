@@ -1,0 +1,194 @@
+generator client {
+    provider        = "prisma-client-js"
+    previewFeatures = ["driverAdapters"]
+}
+
+datasource db {
+    provider = "postgresql"
+}
+
+model User {
+    id            Int      @id @default(autoincrement())
+    email         String   @unique @db.VarChar(255)
+    name          String   @db.VarChar(20)
+    password_hash String   @db.VarChar(255)
+    updated_at    DateTime @default(now()) @updatedAt
+    created_at    DateTime @default(now())
+
+    entries      Entry[]
+    habits       Habit[]
+    analysis     Analysis[]
+    chatSessions ChatSession[]
+
+    // Nombre real en la DB
+    @@map("users")
+}
+
+model Entry {
+    id      Int @id @default(autoincrement())
+    user_id Int
+
+    // Fecha
+    date DateTime @default(now())
+
+    // Estado emocional
+    mood    Int
+    energy  Int
+    stress  Int
+    anxiety Int
+
+    // Sueño
+    sleep_hours   Float
+    sleep_quality Int
+
+    // Hábitos físicos
+    exercise         Boolean @default(false)
+    exercise_minutes Int?
+    food_quality     Int
+
+    // Consumo
+    caffeine Int? // nº de cafés
+    alcohol  Boolean @default(false)
+
+    // Productividad y contexto
+    productivity        Int
+    motivation          Int
+    focus               Int
+    social_interaction  Int?
+    main_goal_completed Boolean @default(false)
+
+    // Contexto cualitativo (clave para IA)
+    notes      String? @db.VarChar(255)
+    key_events String? @db.VarChar(255)
+    dreams     String? @db.VarChar(255)
+
+    // Relaciones
+    user       User            @relation(fields: [user_id], references: [id], onDelete: Cascade)
+    habit_logs HabitLog[]
+    embedding  EntryEmbedding? // [EMBEDDINGS]
+
+    // Nombre real en la DB
+    @@map("entries")
+}
+
+model Habit {
+    id          Int       @id @default(autoincrement())
+    user_id     Int
+    name        String    @db.VarChar(50)
+    description String?   @db.VarChar(100)
+    active      Boolean   @default(true)
+    created_at  DateTime  @default(now())
+    deleted_at  DateTime? // null = activo, fecha = soft-deleted (preserva habit_logs históricos)
+
+    user       User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+    habit_logs HabitLog[]
+
+    // Nombre real en la DB
+    @@map("habits")
+}
+
+model HabitLog {
+    id        Int     @id @default(autoincrement())
+    habit_id  Int
+    entry_id  Int
+    completed Boolean @default(false)
+
+    habit Habit @relation(fields: [habit_id], references: [id], onDelete: Cascade)
+    entry Entry @relation(fields: [entry_id], references: [id], onDelete: Cascade)
+
+    @@unique([habit_id, entry_id])
+    // Nombre real en la DB
+    @@map("habit_logs")
+}
+
+model Analysis {
+    id           Int      @id @default(autoincrement())
+    user_id      Int
+    content      String
+    period_start DateTime
+    period_end   DateTime
+    created_at   DateTime @default(now())
+
+    user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+    // Nombre real en la DB
+    @@map("analysis")
+}
+
+// [EMBEDDINGS] - Vectores semánticos de las entradas para búsqueda por similitud y RAG
+// Para eliminar: borrar este modelo, quitar las relaciones marcadas con [EMBEDDINGS]
+// en User y Entry, borrar embedding.service.ts y revertir los cambios en
+// entries.service.ts, chat.service.ts y analysis.service.ts
+model EntryEmbedding {
+    id         Int                         @id @default(autoincrement())
+    entry_id   Int                         @unique
+    embedding  Unsupported("vector(768)")?
+    created_at DateTime                    @default(now())
+
+    entry Entry @relation(fields: [entry_id], references: [id], onDelete: Cascade)
+
+    // Nombre real en la DB
+    @@map("entry_embeddings")
+}
+
+// CHAT - Sistema de conversaciones con IA
+
+// Representa una conversación completa entre el usuario y la IA
+// Cada usuario puede tener un máximo de 5 sesiones activas
+model ChatSession {
+    // Identificador único de la sesión
+    id Int @id @default(autoincrement())
+
+    // Usuario propietario de la sesión
+    user_id Int
+
+    // Título de la sesión, generado automáticamente con el primer mensaje
+    // Es opcional porque se genera después de crear la sesión
+    title String? @db.VarChar(100)
+
+    // Fecha de creación de la sesión
+    created_at DateTime @default(now())
+
+    // Fecha de última actualización (se actualiza con cada mensaje nuevo)
+    updated_at DateTime @updatedAt
+
+    // Relación con el usuario - si se borra el usuario, se borran sus sesiones
+    user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+    // Relación con los mensajes de esta sesión
+    messages ChatMessage[]
+
+    // Nombre de la tabla en la base de datos
+    @@map("chat_sessions")
+}
+
+// Representa un mensaje individual dentro de una sesión de chat
+model ChatMessage {
+    // Identificador único del mensaje
+    id Int @id @default(autoincrement())
+
+    // Sesión a la que pertenece este mensaje
+    session_id Int
+
+    // Rol del emisor del mensaje:
+    // "user"      -> mensaje escrito por el usuario
+    // "assistant" -> respuesta generada por la IA
+    role Role
+
+    // Contenido del mensaje en texto libre
+    content String @db.VarChar(5000)
+
+    // Fecha de creación del mensaje
+    created_at DateTime @default(now())
+
+    // Relación con la sesión - si se borra la sesión, se borran sus mensajes
+    session ChatSession @relation(fields: [session_id], references: [id], onDelete: Cascade)
+
+    // Nombre de la tabla en la base de datos
+    @@map("chat_messages")
+}
+
+enum Role {
+    user
+    assistant
+}
