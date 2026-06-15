@@ -90,8 +90,6 @@ export async function getSessionMessages(prismaClient: PrismaClient, userId: num
 // cae de vuelta a las últimas 10 entradas por fecha - mismo comportamiento anterior.
 async function getUserContext(prismaClient: PrismaClient, userId: number, userMessage?: string): Promise<string> {
     let entries: any[] = [];
-    // Flag para saber si las entradas vienen de búsqueda semántica o del fallback por fecha
-    let usingSemanticSearch = false;
 
     // [EMBEDDINGS] Intentar búsqueda semántica cuando hay mensaje del usuario.
     // Generamos el embedding del mensaje y buscamos las 5 entradas más similares.
@@ -99,7 +97,6 @@ async function getUserContext(prismaClient: PrismaClient, userId: number, userMe
         try {
             const queryVector = await generateEmbedding(userMessage);
             entries = await searchSimilarEntries(userId, queryVector, 10);
-            usingSemanticSearch = entries.length > 0;
         } catch (error) {
             // Si Ollama no está disponible o no hay embeddings aún, usamos el fallback
             console.error("Error en búsqueda semántica. Continuando con fallback.", error);
@@ -115,41 +112,27 @@ async function getUserContext(prismaClient: PrismaClient, userId: number, userMe
         });
     }
 
-    // Incluimos también los últimos 5 análisis generados para dar más contexto a la IA
-    const analyses = await prismaClient.analysis.findMany({
+    // Siempre cogeremos las úñtimas 5 entradas
+    const lastEntries = await prismaClient.entry.findMany({
         where: { user_id: userId },
-        orderBy: { created_at: "desc" },
+        orderBy: { date: "desc" },
         take: 5,
     });
 
-    // La etiqueta cambia para que la IA entienda por qué esas entradas y no otras
-    const entriesLabel = usingSemanticSearch
-        ? "Entradas relevantes a tu pregunta"
-        : "Últimas entradas del diario";
+
+    // Incluimos también los últimos 3 análisis generados para dar más contexto a la IA
+    const analyses = await prismaClient.analysis.findMany({
+        where: { user_id: userId },
+        orderBy: { created_at: "desc" },
+        take: 3,
+    });
+
+    // Revisamos que no haya duplicados entre lineas:
+    const { primary: entriesFiltered, secondary: lastEntriesFiltered } = deduplicateBetweenLists(entries, lastEntries);
 
     // Construimos el resumen de entradas incluyendo texto cualitativo (notas y eventos)
-    const entriesText = entries.length
-        ? entries.map(e =>
-            `- ${new Date(e.date).toLocaleDateString("es-ES")}:
-            ánimo ${e.mood}/10,
-            energía ${e.energy}/10,
-            estrés ${e.stress}/10,
-            ansiedad ${e.anxiety}/10,
-            sueño ${e.sleep_hours}h (calidad ${e.sleep_quality}/10),
-            ejercicio ${e.exercise ? `${e.exercise_minutes ?? 0} min` : "no"},
-            alimentación ${e.food_quality}/10,
-            café ${e.caffeine ?? 0},
-            alcohol ${e.alcohol ? "sí" : "no"},
-            productividad ${e.productivity}/10,
-            motivación ${e.motivation}/10,
-            foco ${e.focus}/10,
-            interacción social ${e.social_interaction ?? "N/A"},
-            objetivo principal ${e.main_goal_completed ? "completado" : "no completado"}
-            ${e.notes ? `, notas: "${e.notes}"` : ""}
-            ${e.key_events ? `, eventos: "${e.key_events}"` : ""}
-            ${e.dreams ? `, sueños: "${e.dreams}"` : ""}`
-        ).join("\n")
-        : "Sin entradas recientes.";
+    const entriesText = formatEntries(entriesFiltered);
+    const lastEntriesText = formatEntries(lastEntriesFiltered);
 
     // Resumen de análisis previos (primeros 300 caracteres para no saturar el contexto)
     const analysesText = analyses.length
@@ -158,7 +141,16 @@ async function getUserContext(prismaClient: PrismaClient, userId: number, userMe
         ).join("\n")
         : "Sin análisis disponibles.";
 
-    return `DATOS RECIENTES DEL USUARIO:\n\n${entriesLabel}:\n${entriesText}\n\nÚltimos análisis de IA:\n${analysesText}`;
+    return `DATOS RECIENTES DEL USUARIO:
+
+        Entradas relevantes a tu pregunta:
+        ${entriesText}
+
+        Últimas entradas del diario:
+        ${lastEntriesText}
+
+        Últimos análisis de IA:
+        ${analysesText}`;
 }
 
 // ENVÍO DE MENSAJE Y RESPUESTA DE LA IA
@@ -229,7 +221,6 @@ export async function sendMessage(
         // El nuevo mensaje del usuario
         { role: "user", content: safeUserMessage },
     ];
-
     // Llamamos a Ollama con el modelo de chat
     const response = await fetch(`${OLLAMA_URL}/api/chat`, {
         method: "POST",
@@ -281,4 +272,43 @@ export async function sendMessage(
     }
     // Devolvemos la respuesta de la IA al controller
     return assistantMessage;
+}
+
+// Funcion para transformar las entradas mas legibles para el LM
+function formatEntries(entries: any[]) {
+    return entries.length
+        ? entries.map(e =>
+            `- ${new Date(e.date).toLocaleDateString("es-ES")}:
+            ánimo ${e.mood}/10,
+            energía ${e.energy}/10,
+            estrés ${e.stress}/10,
+            ansiedad ${e.anxiety}/10,
+            sueño ${e.sleep_hours}h (calidad ${e.sleep_quality}/10),
+            ejercicio ${e.exercise ? `${e.exercise_minutes ?? 0} min` : "no"},
+            alimentación ${e.food_quality}/10,
+            café ${e.caffeine ?? 0},
+            alcohol ${e.alcohol ? "sí" : "no"},
+            productividad ${e.productivity}/10,
+            motivación ${e.motivation}/10,
+            foco ${e.focus}/10,
+            interacción social ${e.social_interaction ?? "N/A"},
+            objetivo principal ${e.main_goal_completed ? "completado" : "no completado"}
+            ${e.notes ? `, notas: "${e.notes}"` : ""}
+            ${e.key_events ? `, eventos: "${e.key_events}"` : ""}
+            ${e.dreams ? `, sueños: "${e.dreams}"` : ""}`
+        ).join("\n")
+        : "Sin entradas recientes.";
+}
+
+function deduplicateBetweenLists(primary: any[], secondary: any[]) {
+    const seenPrimary = new Set(primary.map(e => e.id));
+
+    const primaryFiltered = primary;
+
+    const secondaryFiltered = secondary.filter(e => !seenPrimary.has(e.id));
+
+    return {
+        primary: primaryFiltered.sort((a, b) => b.date - a.date),
+        secondary: secondaryFiltered.sort((a, b) => b.date - a.date),
+    };
 }

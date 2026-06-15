@@ -17,11 +17,11 @@ services:
       - "${DB_PORT}:5432"
     networks:
       - findmind_network
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
+    # healthcheck:
+    #   test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+    #   interval: 5s
+    #   timeout: 5s
+    #   retries: 10
 
   # ── Panel de administración de BD
   adminer:
@@ -32,9 +32,9 @@ services:
       - "8002:8080"
     networks:
       - findmind_network
-    depends_on:
-      postgres:
-        condition: service_healthy
+    # depends_on:
+    #   postgres:
+    #     condition: service_healthy
 
   # ── LLM local 
   ollama:
@@ -66,17 +66,17 @@ services:
              npx prisma generate &&
              npx prisma migrate deploy &&
              npm run dev"
-    depends_on:
-      postgres:
-        condition: service_healthy
+    # depends_on:
+    #   postgres:
+    #     condition: service_healthy
     networks:
       - findmind_network
-    healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8000/health').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))\""]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-      start_period: 60s
+    # healthcheck:
+    #   test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8000/health').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))\""]
+    #   interval: 10s
+    #   timeout: 5s
+    #   retries: 12
+    #   start_period: 60s
 
   # ── Front
   frontend:
@@ -91,9 +91,9 @@ services:
     env_file:
       - frontend/.env
     command: sh -c "npm install && npm run dev"
-    depends_on:
-      backend:
-        condition: service_healthy
+    # depends_on:
+    #   backend:
+    #     condition: service_healthy
     networks:
       - findmind_network
 

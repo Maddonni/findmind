@@ -145,6 +145,9 @@ docker compose down
 # Parar y eliminar todos los datos (volúmenes) - destructivo
 docker compose down -v
 
+# Levantar todos los servicios sin logs en pantalla
+docker compose up -d
+
 # Aplicar migraciones manualmente
 docker exec findmind-backend npx prisma migrate deploy
 
